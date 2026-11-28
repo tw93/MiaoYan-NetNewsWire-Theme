@@ -10,12 +10,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install font compressor
+        run: python -m pip install 'fonttools[woff]==4.61.1'
       - name: Package theme
         run: |
+          theme_dir=dist/MiaoYan.nnwtheme
           mkdir -p dist
-          rsync -a --delete --exclude '.git' --exclude '.github' --exclude 'dist' ./ dist/MiaoYan.nnwtheme/
+          rsync -a --delete-excluded --exclude '.git' --exclude '.github' --exclude 'dist' \
+            --exclude 'TsangerJinKai02-W04.ttf' ./ "$theme_dir/"
+
+          python - "$theme_dir/stylesheet.css" <<'PY'
+          from base64 import b64encode
+          from io import BytesIO
+          from pathlib import Path
+          from sys import argv
+
+          from fontTools.ttLib import woff2
+
+          stylesheet = Path(argv[1])
+          css = stylesheet.read_text(encoding="utf-8")
+          font_source = "url('TsangerJinKai02-W04.ttf') format('truetype')"
+          if css.count(font_source) != 1:
+              raise SystemExit("Expected exactly one source for the bundled font")
+
+          # Article views resolve relative URLs against the article URL.
+          compressed_font = BytesIO()
+          woff2.compress("TsangerJinKai02-W04.ttf", compressed_font)
+          encoded_font = b64encode(compressed_font.getvalue()).decode("ascii")
+          embedded_source = f"url('data:font/woff2;base64,{encoded_font}') format('woff2')"
+          stylesheet.write_text(css.replace(font_source, embedded_source), encoding="utf-8")
+          PY
+
           cd dist
+          rm -f MiaoYan.nnwtheme.zip
           zip -r MiaoYan.nnwtheme.zip MiaoYan.nnwtheme
+          size=$(wc -c < MiaoYan.nnwtheme.zip)
+          if (( size > 10000000 )); then
+            echo "Theme ZIP is $size bytes. NetNewsWire allows up to 10,000,000 bytes."
+            exit 1
+          fi
+          echo "Theme ZIP size: $size bytes"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
